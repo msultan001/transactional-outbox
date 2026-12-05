@@ -1,0 +1,29 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: tbx-postgres
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: "1234"
+      POSTGRES_DB: tbx
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U test -d tbx" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7
+    container_name: tbx-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+volumes:
+  postgres_data:
+  redis_data:
