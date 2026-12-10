@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/msultan001/tbx-pattern/services/common/db"
 	"github.com/msultan001/tbx-pattern/services/order/internal/model"
 	"github.com/msultan001/tbx-pattern/services/order/internal/outbox"
 	"github.com/msultan001/tbx-pattern/services/order/internal/repository"
@@ -13,11 +14,11 @@ import (
 
 type OrderService struct {
 	repo        repository.Repository
-	manager     repository.Txmanager
+	manager     db.Txmanager
 	outboxRelay outbox.OutboxRelay
 }
 
-func NewOrderService(repo repository.Repository, m repository.Txmanager, relay outbox.OutboxRelay) *OrderService {
+func NewOrderService(repo repository.Repository, m db.Txmanager, relay outbox.OutboxRelay) *OrderService {
 	return &OrderService{
 		repo:        repo,
 		manager:     m,
@@ -30,7 +31,7 @@ func (o *OrderService) CreateOrderService(ctx context.Context, req model.OrderDT
 
 		ID:         uuid.New(),
 		CustomerID: req.CustomerID,
-		Status:     req.Status,
+		// Status:     req.Status,
 	}
 	orderEvent := &model.OrderEvent{
 		ID:      uuid.New(),
@@ -41,13 +42,14 @@ func (o *OrderService) CreateOrderService(ctx context.Context, req model.OrderDT
 		return err
 	}
 	outbox := &model.OutboxEvent{
-		ID:        fmt.Sprintf("e-%s\n", orderEvent.ID),
+		ID:        uuid.New(),
 		EventType: "order.created",
 		Payload:   bytes,
 	}
 	if err := o.repo.CreateOrder(ctx, order, outbox); err != nil {
 		return err
 	}
+	fmt.Println("created order and outbox:", order.ID, outbox.EventType)
 
 	return nil
 	// return o.manager.WithTx(ctx, func(ctx context.Context) error {

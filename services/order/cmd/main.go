@@ -2,10 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/msultan001/tbx-pattern/services/common/config"
+	"github.com/msultan001/tbx-pattern/services/common/db"
 	"github.com/msultan001/tbx-pattern/services/common/queue"
 	"github.com/msultan001/tbx-pattern/services/order/internal/handler"
 	"github.com/msultan001/tbx-pattern/services/order/internal/outbox"
@@ -15,44 +22,76 @@ import (
 )
 
 func main() {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	cfg := config.LoadConfig()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	client := redis.NewClient(&redis.Options{
-		Addr: "localhost:6379",
+		Addr: cfg.REDISUrl,
 	})
 	defer client.Close()
+
+	initCtx, cancelInit := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelInit()
+
+	if err := client.Ping(initCtx).Err(); err != nil {
+		log.Println("redis connection failed:", err)
+		return
+	}
 	redisClient := queue.NewRedis(client)
-	if err := redisClient.CreateGroup(ctx); err != nil {
+
+	if err := redisClient.CreateGroup(initCtx); err != nil {
 		log.Println("error: creating the group", err)
 		return
 	}
-	pg, err := pgxpool.New(ctx, "postgres://test:1234@localhost:5432/tbx?sslmode=disable")
+	pg, err := pgxpool.New(ctx, cfg.DB_URL)
 	if err != nil {
-		log.Println("db error: ", err)
+		log.Println("db error:", err)
 		return
 	}
 	defer pg.Close()
-	// db := db.NewDB(pg)
+
 	outboxRepo := repository.NewOutboxRepo(pg)
 	orderRepo := repository.NewRepo(pg)
-	txNanager := repository.NewTx(pg)
-	relayService := outbox.NewOutboxRelay(*outboxRepo, redisClient)
+	txManager := db.NewTx(pg)
+	relayService := outbox.NewOutboxRelay(outboxRepo, redisClient)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		relayService.PollRedis(ctx)
 	}()
-	service := service.NewOrderService(orderRepo, txNanager, *relayService)
-	handler := handler.NewHandler(service)
+
+	orderService := service.NewOrderService(orderRepo, txManager, *relayService)
+	orderHandler := handler.NewHandler(orderService)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/orders", handler.CreateOrder)
+	mux.HandleFunc("/orders", orderHandler.CreateOrder)
 
 	sv := &http.Server{
-		Addr:    ":8000",
+		Addr:    cfg.HTTPAddr,
 		Handler: mux,
 	}
-	log.Println("started listening on port 8000")
-	if err := sv.ListenAndServe(); err != nil {
-		log.Println("error: ", err)
-		return
+
+	go func() {
+		log.Println("started listening on", cfg.HTTPAddr)
+		if err := sv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Println("http server error:", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("shutting down order service...")
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelShutdown()
+	if err := sv.Shutdown(shutdownCtx); err != nil {
+		log.Println("http server shutdown error:", err)
 	}
+
+	wg.Wait()
+	log.Println("order service stopped")
 }

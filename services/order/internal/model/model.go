@@ -20,7 +20,8 @@ type OrderEvent struct {
 }
 
 type OutboxEvent struct {
-	ID        string
+	ID        uuid.UUID
 	EventType string
+	OrderID   uuid.UUID
 	Payload   []byte
 }
