@@ -107,6 +107,48 @@ func (c *Consumer) handleMessage(ctx context.Context, msg redis.XMessage) (*mode
 	return event, nil
 }
 
+const (
+	ordersStream = "orders"
+	ordersGroup  = "orders.group"
+	dlqStream    = "orders.dlq"
+)
+
 func (c *Consumer) ACK(ctx context.Context, event *model.InBoxEvent) error {
-	return c.broker.XAck(ctx, "orders", "orders.group", event.MessageID).Err()
+	return c.broker.XAck(ctx, ordersStream, ordersGroup, event.MessageID).Err()
+}
+
+// DeliveryCount returns how many times the given message ID has been delivered in the consumer group.
+func (c *Consumer) DeliveryCount(ctx context.Context, messageID string) (int64, error) {
+	pending, err := c.broker.XPendingExt(ctx, &redis.XPendingExtArgs{
+		Stream: ordersStream,
+		Group:  ordersGroup,
+		Start:  messageID,
+		End:    messageID,
+		Count:  1,
+	}).Result()
+	if err != nil {
+		return 0, err
+	}
+	if len(pending) == 0 {
+		return 0, nil
+	}
+	return pending[0].RetryCount, nil
+}
+
+// MoveToDLQ writes a poison message to the dead-letter stream and acknowledges it in the main stream.
+func (c *Consumer) MoveToDLQ(ctx context.Context, event *model.InBoxEvent, reason string) error {
+	if err := c.broker.XAdd(ctx, &redis.XAddArgs{
+		Stream: dlqStream,
+		Values: map[string]interface{}{
+			"original_stream":     ordersStream,
+			"original_message_id": event.MessageID,
+			"event_id":            event.EventId.String(),
+			"event_type":          event.EventType,
+			"payload":             string(event.Payload),
+			"error":               reason,
+		},
+	}).Err(); err != nil {
+		return err
+	}
+	return c.ACK(ctx, event)
 }
