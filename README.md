@@ -258,11 +258,4 @@ psql "postgres://<db_user>:<db_password>@localhost:5432/<db_name>?sslmode=disabl
 go test ./...
 ```
 
----
 
-## Possible Future Improvements
-
-The following enhancements are not yet implemented in the current codebase:
-
-- **Transactional Inbox + Notification Write:** Update `services/notification/internal/repository/repo.go` to use `db.Conn(ctx, i.db)` so `CreateInbox` and `CreateNotification` execute on the same `pgx.Tx` started by `txmanager.WithTx`.
-- **Integration Tests:** Add end-to-end tests against PostgreSQL and Redis containers.
