@@ -37,7 +37,9 @@ func (r *Redis) Publish(ctx context.Context, event *common.OutboxEvent) (string,
 	return r.broker.XAdd(ctx, &redis.XAddArgs{
 		Stream: "orders",
 		Values: map[string]interface{}{
-			event.ID: event,
+			"id":         event.ID,
+			"event_type": event.EventType,
+			"payload":    event.Payload,
 		},
 	}).Result()
 }
